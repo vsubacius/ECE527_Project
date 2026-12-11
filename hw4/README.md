@@ -23,6 +23,7 @@ It takes about 4 minutes. It writes `results.json` and the figures in `fig/`. `r
 
 | File | What it is |
 |---|---|
+| `HW4_Subacius.pdf` | The homework write-up |
 | `hw4_games.py` | Model, Game 1 enumeration, Game 2 BNE search, sweeps, figures |
 | `results.json` | All numbers used in the report |
 | `run_log.txt` | Console output of that run |
