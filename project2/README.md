@@ -40,7 +40,22 @@ baselines and ablations required by the assignment.
 | `cl_nomem`, `cl_nopred`, `cl_noprice` | ablations of `cl` | | | |
 | `oracle3` | trained on T3 only for 300 episodes (reference for G3) | | | |
 
-## Reproduce
+## Use the saved results (no re-running)
+
+The raw logs of all 80 runs (8 methods × 10 seeds) are in `results.tar.xz` (one `.pkl` per run, about 26 MB
+compressed). The final trained policies of every run are in `final_policies.tar.xz` (`*_final.pt`, only needed for
+`swarm.trace`). To make every figure and table of the report from them:
+
+```bash
+pip install numpy scipy torch matplotlib
+cd <this folder>
+tar -xJf results.tar.xz                              # creates results/*.pkl
+tar -xJf final_policies.tar.xz                       # optional, adds results/*_final.pt
+python -m swarm.report results figs                  # figures, metrics.json, summary.json, tables.md (about 10 seconds)
+python -m swarm.latex_tables figs report             # LaTeX tables of the report
+```
+
+## Reproduce from scratch
 
 ```bash
 pip install numpy scipy torch matplotlib
