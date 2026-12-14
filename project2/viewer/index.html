@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UAV relay swarm 3D replay</title>
+<meta name="claude:search" content="Interactive 3D replay of a simulated six-UAV relay swarm serving ground units under jamming and UAV loss. Pick a condition, play the 20-minute sortie, and compare a static rule with a continual-learning policy side by side. Dark tactical map with drones, relay links coloured by channel, a jammer dome and live delivery charts.">
+<style>
+/*
+VOICE: tactical operations replay, calm and exact.
+IDEA: a mission-debrief table: the sortie plays back on a night map, two teams side by side.
+PICTURE: the 3D map itself, full width, split into Static vs Continual panes.
+COLOUR and TYPE: deep olive-black ground, sand ink, signal orange accent; channel hues for links. Barlow / Barlow Condensed.
+LAYOUT: title row, 3D stage, transport bar, two stat panels with sparklines, legend and notes.
+*/
+:root{color-scheme:dark;--bg:#0f1310;--panel:#161c17;--line:#2a332b;--ink:#e9e4d6;--ink2:#a7a594;--acc:#ff8a2a;--bad:#ff4d3d;
+--c0:#4fc3f7;--c1:#c6e05a;--c2:#e58cff;--c3:#ffd166}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Barlow",system-ui,sans-serif;overflow-x:clip}
+h1{font:700 clamp(26px,3.4vw,40px)/1.05 "Barlow Condensed",sans-serif;margin:0;text-wrap:balance}
+.top{padding:18px max(3vw,14px) 10px;display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between}
+.top p{margin:4px 0 0;color:var(--ink2);max-width:70ch}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+button,select{font:600 15px "Barlow",sans-serif;min-height:44px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button[aria-pressed=true]{background:var(--acc);color:#1a1006;border-color:var(--acc)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.stage{position:relative;height:min(62vh,640px);min-height:340px;margin:0 max(3vw,14px);border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#0a0d0b}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.tag{position:absolute;top:10px;font:700 15px "Barlow Condensed",sans-serif;letter-spacing:.02em;padding:4px 10px;border-radius:6px;background:#000a;pointer-events:none}
+.tagL{left:10px}.tagR{right:10px}
+.hint{position:absolute;bottom:8px;left:10px;font-size:13px;color:var(--ink2);pointer-events:none}
+#loading{position:absolute;inset:0;display:grid;place-items:center;color:var(--ink2)}
+.bar{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;padding:12px max(3vw,14px)}
+.bar input[type=range]{flex:1 1 260px;accent-color:var(--acc);height:44px}
+.clock{font:600 18px "Barlow Condensed",sans-serif;white-space:nowrap;min-width:12ch}
+.panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:12px;padding:0 max(3vw,14px)}
+.pn{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.pn h2{font:700 20px "Barlow Condensed",sans-serif;margin:0 0 8px;display:flex;justify-content:space-between;gap:8px}
+.kv{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.kv div{font-size:13px;color:var(--ink2)}.kv b{display:block;font:600 22px "Barlow Condensed",sans-serif;color:var(--ink);white-space:nowrap}
+.spark{position:relative;height:90px;margin-top:10px}.spark svg{position:absolute;inset:0;width:100%;height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:8px 18px;padding:14px max(3vw,14px);color:var(--ink2);font-size:14px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:22px;height:4px;border-radius:2px;display:inline-block}
+.notes{padding:0 max(3vw,14px) 28px;color:var(--ink2);font-size:14px;max-width:110ch}
+@media(max-width:600px){.stage{height:56vh}.kv b{font-size:19px}}
+</style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+<div class="top">
+  <div>
+    <h1>Relay swarm sortie replay</h1>
+    <p>Six UAVs relay soldier and shelter traffic to the command post for one 20-minute sortie (240 decisions, 5 s each). Every frame is recorded from the simulator, with the same random start for both policies.</p>
+  </div>
+  <div class="seg" id="conds" role="group" aria-label="Condition"></div>
+</div>
+<div class="stage" id="stage">
+  <canvas id="cv" aria-label="3D view of the swarm"></canvas>
+  <div class="tag tagL" id="tagL">Static / reactive rule</div>
+  <div class="tag tagR" id="tagR">Continual policy (ours)</div>
+  <div class="hint">Drag to orbit, scroll or pinch to zoom</div>
+  <div id="loading">Loading recorded sorties…</div>
+</div>
+<div class="bar">
+  <button id="play" aria-pressed="false">Play</button>
+  <select id="speed" aria-label="Playback speed"><option value="2">2 epochs/s</option><option value="5" selected>5 epochs/s</option><option value="12">12 epochs/s</option><option value="30">30 epochs/s</option></select>
+  <div class="seg" role="group" aria-label="View"><button data-v="split" aria-pressed="true">Side by side</button><button data-v="static" aria-pressed="false">Static only</button><button data-v="ours" aria-pressed="false">Ours only</button></div>
+  <input type="range" id="t" min="0" max="239" step="0.01" value="0" aria-label="Epoch">
+  <span class="clock" id="clock">00:00 · epoch 0</span>
+</div>
+<div class="panels">
+  <div class="pn" id="pS"></div>
+  <div class="pn" id="pO"></div>
+</div>
+<div class="legend">
+  <span><i class="sw" style="background:var(--c0)"></i>channel 1</span>
+  <span><i class="sw" style="background:var(--c1)"></i>channel 2</span>
+  <span><i class="sw" style="background:var(--c2)"></i>channel 3</span>
+  <span><i class="sw" style="background:var(--c3)"></i>channel 4</span>
+  <span><i class="sw" style="background:var(--bad)"></i>link on a jammed channel</span>
+  <span><i class="sw" style="background:#ffffff55"></i>ground unit attached to a UAV</span>
+  <span>Green boxes: soldier squads · white tents: shelters · mast: command post · red dome: reactive jammer's 2 km sensing range (T3, T4)</span>
+</div>
+<div class="notes" id="notes">Recorded with the final policies of seed 0 after the full T0→T1→T2→T1→T3 training run. Both policies start from the same random state; the continual policy samples its actions from its learned distribution, as it does in flight. One sortie is one random draw, so a single replay can be better or worse than the averages in the report (T4 here is a bad draw for the continual policy). Altitude is drawn 4× higher than scale so the links are readable. Delivery (WDR) is the weighted share of packets that reached the command post before their deadline (critical 1.0, civilian 0.6, routine 0.2), over a 20-epoch window.</div>
+
+<script src="three.min.js"></script>
+<script>window.THREE||document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"><\/script>')</script>
+<script>
+{
+const CH=['#4fc3f7','#c6e05a','#e58cff','#ffd166'], BAD='#ff4d3d';
+const S=1/100, ALT=4;               // 1 unit = 100 m, altitude exaggeration
+let D=null, cond='3', view='split', t=0, playing=false, speed=5, last=performance.now();
+const cv=document.getElementById('cv'), stage=document.getElementById('stage');
+const R=new THREE.WebGLRenderer({canvas:cv,antialias:true});
+R.setPixelRatio(Math.min(devicePixelRatio,2));R.setScissorTest(true);
+const cam=new THREE.PerspectiveCamera(45,1,0.5,600);
+let orb={th:-0.9,ph:0.95,r:68};
+function placeCam(){const c=new THREE.Vector3(0,0,0);cam.position.set(c.x+orb.r*Math.sin(orb.ph)*Math.cos(orb.th),orb.r*Math.cos(orb.ph),c.z+orb.r*Math.sin(orb.ph)*Math.sin(orb.th));cam.lookAt(c)}
+// simple orbit controls (pointer + wheel + pinch)
+{let p=new Map();cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);p.set(e.pointerId,[e.clientX,e.clientY])});
+ const up=e=>p.delete(e.pointerId);cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+ cv.addEventListener('pointermove',e=>{if(!p.has(e.pointerId))return;const [x,y]=p.get(e.pointerId);
+  if(p.size===1){orb.th+=(e.clientX-x)*0.006;orb.ph=Math.min(1.45,Math.max(0.15,orb.ph-(e.clientY-y)*0.006))}
+  else if(p.size===2){const o=[...p.entries()].find(k=>k[0]!==e.pointerId)[1];const d0=Math.hypot(x-o[0],y-o[1]),d1=Math.hypot(e.clientX-o[0],e.clientY-o[1]);orb.r=Math.min(140,Math.max(20,orb.r*d0/Math.max(d1,1)))}
+  p.set(e.pointerId,[e.clientX,e.clientY])});
+ cv.addEventListener('wheel',e=>{e.preventDefault();orb.r=Math.min(140,Math.max(20,orb.r*(1+Math.sign(e.deltaY)*0.08)))},{passive:false});}
+
+const mat=c=>new THREE.MeshStandardMaterial({color:c,roughness:0.7,metalness:0.1});
+function quad(){const g=new THREE.Group();const b=new THREE.Mesh(new THREE.BoxGeometry(0.9,0.25,0.9),mat('#d9d4c4'));g.add(b);
+  for(let k=0;k<4;k++){const a=k*Math.PI/2+Math.PI/4;const arm=new THREE.Mesh(new THREE.BoxGeometry(1.5,0.08,0.12),mat('#8a877c'));arm.rotation.y=a;arm.position.set(Math.cos(a)*0.6,0,-Math.sin(a)*0.6);g.add(arm);
+   const r=new THREE.Mesh(new THREE.CylinderGeometry(0.42,0.42,0.04,16),new THREE.MeshBasicMaterial({color:'#ffffff',transparent:true,opacity:0.25}));r.position.set(Math.cos(a)*1.2,0.12,-Math.sin(a)*1.2);g.add(r)}
+  const ring=new THREE.Mesh(new THREE.TorusGeometry(1.9,0.12,8,32),new THREE.MeshBasicMaterial({color:CH[0]}));ring.rotation.x=Math.PI/2;g.add(ring);g.userData.ring=ring;
+  const stem=new THREE.Mesh(new THREE.CylinderGeometry(0.03,0.03,1,4),new THREE.MeshBasicMaterial({color:'#ffffff',transparent:true,opacity:0.18}));g.add(stem);g.userData.stem=stem;
+  return g}
+function tent(){const g=new THREE.Group();const c=new THREE.Mesh(new THREE.ConeGeometry(0.9,1.1,4),mat('#efece2'));c.position.y=0.55;c.rotation.y=Math.PI/4;g.add(c);
+  const x=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.12,0.12),new THREE.MeshBasicMaterial({color:'#d33'}));x.position.set(0,0.75,0.5);g.add(x);const y2=x.clone();y2.rotation.z=Math.PI/2;g.add(y2);return g}
+function squad(){const g=new THREE.Group();const v=new THREE.Mesh(new THREE.BoxGeometry(1.1,0.5,0.7),mat('#5d7a3a'));v.position.y=0.25;g.add(v);
+  const ant=new THREE.Mesh(new THREE.CylinderGeometry(0.03,0.03,1.4,4),mat('#222'));ant.position.set(0.4,1,0);g.add(ant);return g}
+function mast(){const g=new THREE.Group();const m=new THREE.Mesh(new THREE.CylinderGeometry(0.12,0.3,5,6),mat('#c9c3b0'));m.position.y=2.5;g.add(m);
+  const d=new THREE.Mesh(new THREE.SphereGeometry(0.6,16,8,0,Math.PI*2,0,Math.PI/2),mat('#efece2'));d.position.y=5.1;g.add(d);
+  const b=new THREE.Mesh(new THREE.BoxGeometry(1.6,0.8,1.2),mat('#4c5a3f'));b.position.y=0.4;g.add(b);return g}
+function jammer(){const g=new THREE.Group();const t=new THREE.Mesh(new THREE.BoxGeometry(1.6,0.7,0.9),mat('#5b2b24'));t.position.y=0.35;g.add(t);
+  const a=new THREE.Mesh(new THREE.BoxGeometry(0.15,1.2,1.1),mat('#ff4d3d'));a.position.set(0,1.2,0);g.add(a);g.userData.arr=a;
+  const dome=new THREE.Mesh(new THREE.SphereGeometry(1,32,16,0,Math.PI*2,0,Math.PI/2),new THREE.MeshBasicMaterial({color:BAD,transparent:true,opacity:0.05,depthWrite:false,side:THREE.DoubleSide}));g.add(dome);g.userData.dome=dome;return g}
+
+function makeWorld(){
+  const sc=new THREE.Scene();sc.background=new THREE.Color('#0a0d0b');sc.fog=new THREE.Fog('#0a0d0b',90,220);
+  sc.add(new THREE.HemisphereLight('#dfe8d0','#1a1f16',0.9));const dl=new THREE.DirectionalLight('#fff3dc',0.7);dl.position.set(-30,60,20);sc.add(dl);
+  const gnd=new THREE.Mesh(new THREE.PlaneGeometry(50,50),new THREE.MeshStandardMaterial({color:'#1c2419',roughness:1}));gnd.rotation.x=-Math.PI/2;sc.add(gnd);
+  const grid=new THREE.GridHelper(50,10,'#3a4733','#2a3326');grid.position.y=0.02;sc.add(grid);
+  const W={sc,uav:[],tgu:[],cgu:[],links:[],att:[],dots:[]};
+  W.cp=mast();sc.add(W.cp);
+  for(let i=0;i<6;i++){const q=quad();sc.add(q);W.uav.push(q)}
+  for(let i=0;i<4;i++){const s=squad();sc.add(s);W.tgu.push(s)}
+  for(let i=0;i<3;i++){const s=tent();sc.add(s);W.cgu.push(s)}
+  W.jam=jammer();sc.add(W.jam);
+  for(let i=0;i<6;i++){const g=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3()]);const l=new THREE.Line(g,new THREE.LineBasicMaterial({color:CH[0],linewidth:2}));sc.add(l);W.links.push(l);
+    const d=new THREE.Mesh(new THREE.SphereGeometry(0.28,8,6),new THREE.MeshBasicMaterial({color:'#fff'}));sc.add(d);W.dots.push(d)}
+  for(let i=0;i<7;i++){const g=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3()]);const l=new THREE.Line(g,new THREE.LineBasicMaterial({color:'#ffffff',transparent:true,opacity:0.22}));sc.add(l);W.att.push(l)}
+  return W}
+const WS=makeWorld(), WO=makeWorld();
+const P=(x,y,h=0)=>new THREE.Vector3(x*S-25,h,y*S-25);
+const lerp=(a,b,f)=>a+(b-a)*f;
+
+function poseWorld(W,run,tt){
+  const F=run.frames,n=F.length,i=Math.min(n-1,Math.floor(tt)),j=Math.min(n-1,i+1),f=tt-Math.floor(tt),A=F[i],B=F[j];
+  const hU=D.meta.H*S*ALT, cp=D.meta.cp;
+  W.cp.position.copy(P(cp[0],cp[1]));
+  const up=[];
+  for(let k=0;k<6;k++){const q=W.uav[k];const x=lerp(A.u[k][0],B.u[k][0],f),y=lerp(A.u[k][1],B.u[k][1],f);const alive=A.z[k]===1;
+    const fall=alive?0:Math.min(1,(tt-firstDead(F,k))/3);const h=hU*(1-fall)+0.3*fall;
+    q.position.copy(P(x,y,h));q.rotation.y+=alive?0.25:0;q.userData.ring.material.color.set(alive?(A.jc.includes(A.ch[k])?BAD:CH[A.ch[k]]):'#444');
+    q.userData.stem.scale.y=h;q.userData.stem.position.y=-h/2;q.visible=fall<1||true;up.push(q.position.clone())}
+  for(let k=0;k<4;k++)W.tgu[k].position.copy(P(lerp(A.g[k][0],B.g[k][0],f),lerp(A.g[k][1],B.g[k][1],f)));
+  for(let k=0;k<3;k++)W.cgu[k].position.copy(P(D.meta.cgu[k][0],D.meta.cgu[k][1]));
+  const jOn=!!A.j;W.jam.visible=jOn;
+  if(jOn){const jx=B.j?lerp(A.j[0],B.j[0],f):A.j[0],jy=B.j?lerp(A.j[1],B.j[1],f):A.j[1];W.jam.position.copy(P(jx,jy));
+    const r=D.meta.rs_t3*S;W.jam.userData.dome.visible=!!run.reactive;W.jam.userData.dome.scale.set(r,r*0.25,r);W.jam.userData.arr.rotation.y+=0.04}
+  const cpTop=P(cp[0],cp[1],5.1);
+  for(let k=0;k<6;k++){const l=W.links[k],d=W.dots[k],par=A.p[k];
+    if(A.z[k]!==1||par<0){l.visible=d.visible=false;continue}
+    const to=par===6?cpTop:up[par];const pos=l.geometry.attributes.position;pos.setXYZ(0,up[k].x,up[k].y,up[k].z);pos.setXYZ(1,to.x,to.y,to.z);pos.needsUpdate=true;
+    const jam=A.jc.includes(A.ch[k]);l.material.color.set(jam?BAD:CH[A.ch[k]]);l.visible=true;
+    d.visible=A.q[k]>0||true;const ph=(tt*1.7+k*0.37)%1;d.position.lerpVectors(up[k],to,ph);d.material.color.set(jam?BAD:'#ffffff')}
+  for(let n2=0;n2<7;n2++){const l=W.att[n2],a=A.a[n2];if(a<0||A.z[a]!==1){l.visible=false;continue}
+    const gp=n2<4?W.tgu[n2].position:W.cgu[n2-4].position;const pos=l.geometry.attributes.position;pos.setXYZ(0,gp.x,gp.y+0.6,gp.z);pos.setXYZ(1,up[a].x,up[a].y,up[a].z);pos.needsUpdate=true;l.visible=true}
+}
+const deadCache=new Map();
+function firstDead(F,k){const key=F.length+':'+k+':'+cond;if(!deadCache.has(key)){let d=1e9;for(let i=0;i<F.length;i++)if(F[i].z[k]===0){d=i;break}deadCache.set(key,d)}return deadCache.get(key)}
+
+function resize(){const w=stage.clientWidth,h=stage.clientHeight;R.setSize(w,h,false)}
+new ResizeObserver(resize).observe(stage);
+function render(){const w=stage.clientWidth,h=stage.clientHeight;placeCam();
+  const draw=(W,x,ww)=>{R.setViewport(x,0,ww,h);R.setScissor(x,0,ww,h);cam.aspect=ww/h;cam.updateProjectionMatrix();R.render(W.sc,cam)};
+  if(view==='split'){const hw=Math.floor(w/2);draw(WS,0,hw-1);draw(WO,hw+1,w-hw-1);R.setViewport(hw-1,0,2,h);R.setScissor(hw-1,0,2,h);R.setClearColor('#2a332b');R.clear()}
+  else draw(view==='static'?WS:WO,0,w);
+  document.getElementById('tagL').style.display=view==='ours'?'none':'';document.getElementById('tagR').style.display=view==='static'?'none':'';
+  document.getElementById('tagL').textContent='Static / reactive rule';document.getElementById('tagR').textContent='Continual policy (ours)';
+  if(view==='ours'){document.getElementById('tagR').style.right='auto';document.getElementById('tagR').style.left='10px'}else{document.getElementById('tagR').style.right='10px';document.getElementById('tagR').style.left='auto'}}
+
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function winWDR(run,i){const s=run.wdr_series;const a=Math.max(0,Math.min(s.length,i)-20),b=Math.max(1,Math.min(s.length,i));let m=0,c=0;for(let k=a;k<b;k++){m+=s[k];c++}return c?m/c:NaN}
+function panel(el,name,run,i,col){const F=run.frames[Math.min(i,run.frames.length-1)];const w=winWDR(run,i);
+  const alive=F.z.reduce((a,b)=>a+b,0);const jc=F.jc.length?F.jc.map(c=>'k'+(c+1)).join(', '):'none';
+  const s=run.summary;
+  el.innerHTML=`<h2><span>${esc(name)}</span><span style="color:${col}">WDR ${isNaN(w)?'–':w.toFixed(2)}</span></h2>
+  <div class="kv"><div>Sortie WDR<b>${s.wdr.toFixed(2)}</b></div><div>Critical delivered<b>${(100*s.pdr_crit).toFixed(0)}%</b></div><div>Energy / UAV-epoch<b>${(s.E_per_epoch/1000).toFixed(2)} kJ</b></div>
+  <div>UAVs alive<b>${alive} / 6</b></div><div>Jammed channels<b>${esc(jc)}</b></div><div>${F.tid>=0?'Task code in use':'Coverage of squads'}<b>${F.tid>=0?'#'+F.tid:(100*F.cov).toFixed(0)+'%'}</b></div></div>
+  <div class="spark"><svg data-r="${name}"></svg></div>`;
+  const sv=el.querySelector('svg');const W=sv.clientWidth||300,H=sv.clientHeight||90;const ser=run.wdr_series;const n=run.frames.length;
+  let d='';for(let k=0;k<ser.length;k++){const v=winWDR(run,k+1);d+=(k?'L':'M')+(k/n*W).toFixed(1)+','+(H-6-v*(H-12)).toFixed(1)}
+  const cx=(i/n*W).toFixed(1);
+  sv.innerHTML=`<line x1="0" x2="${W}" y1="${H-6-0.5*(H-12)}" y2="${H-6-0.5*(H-12)}" stroke="#2a332b"/><text x="4" y="${H-6-0.5*(H-12)-4}" fill="#a7a594" font-size="12">0.5</text>
+  <path d="${d}" fill="none" stroke="${col}" stroke-width="2"/><line x1="${cx}" x2="${cx}" y1="0" y2="${H}" stroke="#ff8a2a" stroke-width="1.5"/>`}
+
+function update(){if(!D)return;const run=D.runs[cond];const i=Math.floor(t);
+  run.static.reactive=run.ours.reactive=(cond==='3'||cond==='4');
+  poseWorld(WS,run.static,t);poseWorld(WO,run.ours,t);
+  const sec=Math.round(i*D.meta.tau);document.getElementById('clock').textContent=`${String(Math.floor(sec/60)).padStart(2,'0')}:${String(sec%60).padStart(2,'0')} · epoch ${i}`;
+  panel(document.getElementById('pS'),'Static / reactive rule',run.static,i,'#cfc9b6');panel(document.getElementById('pO'),'Continual policy (ours)',run.ours,i,'#ff8a2a');
+  document.getElementById('t').value=t}
+
+function loop(now){const dt=(now-last)/1000;last=now;if(playing&&D){t+=dt*speed;const n=D.runs[cond].ours.frames.length-1;if(t>=n){t=n;setPlay(false)}}
+  if(D){update();render()}requestAnimationFrame(loop)}
+function setPlay(v){playing=v;const b=document.getElementById('play');b.textContent=v?'Pause':'Play';b.setAttribute('aria-pressed',v)}
+document.getElementById('play').addEventListener('click',()=>{if(!playing&&D&&t>=D.runs[cond].ours.frames.length-1)t=0;setPlay(!playing)});
+document.getElementById('speed').addEventListener('change',e=>speed=+e.target.value);
+document.getElementById('t').addEventListener('input',e=>{t=+e.target.value});
+document.querySelectorAll('[data-v]').forEach(b=>b.addEventListener('click',()=>{view=b.dataset.v;document.querySelectorAll('[data-v]').forEach(x=>x.setAttribute('aria-pressed',x===b))}));
+addEventListener('keydown',e=>{if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT')return;if(e.code==='Space'){e.preventDefault();document.getElementById('play').click()}
+  if(e.key==='ArrowRight')t=Math.min(239,t+1);if(e.key==='ArrowLeft')t=Math.max(0,t-1)});
+
+fetch('trace.json').then(r=>r.json()).then(d=>{D=d;document.getElementById('loading').remove();
+  const box=document.getElementById('conds');box.innerHTML=Object.entries(D.runs).map(([k,v])=>`<button data-c="${esc(k)}" aria-pressed="${k===cond}">${esc(v.name.split(':')[0].split(' ')[0])}</button>`).join('');
+  box.querySelectorAll('button').forEach(b=>{b.title=D.runs[b.dataset.c].name;b.addEventListener('click',()=>{cond=b.dataset.c;t=0;box.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));showName()})});
+  showName();resize();requestAnimationFrame(loop)}).catch(()=>{document.getElementById('loading').textContent='Could not load trace.json'});
+function showName(){const r=D.runs[cond];document.getElementById('notes').firstChild&&0;document.querySelector('.top p').textContent=`${r.name}. Six UAVs relay soldier and shelter traffic to the command post for one 20-minute sortie (240 decisions, 5 s each). Every frame is recorded from the simulator, with the same random start for both policies.`}
+}
+</script>
+</body>
+</html>
