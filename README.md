@@ -20,7 +20,7 @@ Share of priority-weighted traffic delivered on time by the final policies, mean
 | Reactive jammer that chases the busiest channels (T3) | 0.51 | **0.60** |
 | Reactive jammer and a lost UAV, never trained on (T4) | 0.42 | **0.50** |
 
-The learned policy helps most when the jammer adapts. Against a static jammer the fixed rule is still better.
+The learned policy helps most when the jammer adapts. Against a static jammer the fixed rule still came out ahead.
 Confidence intervals, ablations and paired tests are in [`project2/figs/tables.md`](project2/figs/tables.md).
 
 ## What is here
